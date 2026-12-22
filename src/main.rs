@@ -198,7 +198,7 @@ fn run_repl(path: &Path) -> io::Result<()> {
                 );
             }
             "" => {}
-            query => match re_load_database::query::execute(&mut database, query) {
+            query => match execute_repl_query(&mut database, query) {
                 Ok(re_load_database::query::QueryResult::Applied) => println!("OK"),
                 Ok(re_load_database::query::QueryResult::Value(None)) => println!("NOT FOUND"),
                 Ok(re_load_database::query::QueryResult::Value(Some(value))) => {
@@ -278,6 +278,18 @@ fn prompt_password(prompt: &str) -> io::Result<Zeroizing<String>> {
     rpassword::prompt_password(prompt)
         .map(Zeroizing::new)
         .map_err(io::Error::other)
+}
+
+fn execute_repl_query(
+    database: &mut re_load_database::Database,
+    query: &str,
+) -> Result<re_load_database::query::QueryResult, re_load_database::query::QueryError> {
+    match re_load_database::query::execute(database, query) {
+        Err(re_load_database::query::QueryError::Parse(_)) if query.contains(';') => {
+            re_load_database::query::execute_batch(database, query)
+        }
+        result => result,
+    }
 }
 
 fn open_interactive_database(path: &Path) -> io::Result<re_load_database::Database> {

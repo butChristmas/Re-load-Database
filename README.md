@@ -75,6 +75,16 @@ SCAN PREFIX "user:"
 DELETE "user:1"
 ```
 
+The library also supports mutation-only atomic query batches:
+
+```text
+PUT "batch:1" "one"; PUT "batch:2" "two"; DELETE "obsolete"
+```
+
+Use `query::execute_batch` for such semicolon-separated batches. Read
+statements and mixed read/mutation batches are intentionally rejected; they
+require a read/snapshot transaction model that is not implemented yet.
+
 Maintenance operations are also available from the executable. Passphrases
 are read through secure prompts and are never command-line arguments:
 

@@ -50,6 +50,28 @@ fn executes_put_get_and_delete() {
 }
 
 #[test]
+fn executes_mutation_batches_atomically() {
+    let file = TestFile::new();
+    let mut db = Database::create_encrypted(&file.0, TEST_PASSWORD).unwrap();
+
+    assert_eq!(
+        query::execute_batch(
+            &mut db,
+            r#"PUT "batch:a" "one"; PUT "batch:b" "two"; DELETE "missing""#,
+        )
+        .unwrap(),
+        QueryResult::Applied
+    );
+    assert_eq!(db.get(b"batch:a"), Some(b"one".as_slice()));
+    assert_eq!(db.get(b"batch:b"), Some(b"two".as_slice()));
+
+    assert!(matches!(
+        query::execute_batch(&mut db, r#"PUT "ok" "value"; GET "ok""#),
+        Err(QueryError::ResourceLimit(_))
+    ));
+}
+
+#[test]
 fn scans_matching_records_in_bytewise_key_order() {
     let file = TestFile::new();
     let mut db = Database::create_encrypted(&file.0, TEST_PASSWORD).unwrap();

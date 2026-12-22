@@ -21,7 +21,7 @@ component changes.
 |---|---|---|
 | V2 encrypted key/value storage | implemented / tested / internally reviewed | Beta; no production or sensitive-data claim |
 | V2 crash-tail recovery | implemented / tested / internally reviewed | Incomplete final-frame recovery only; broader crash and platform durability remain limited |
-| Query language | implemented / tested / internally reviewed | Restricted `PUT`, `GET`, `DELETE`, `SCAN PREFIX` language |
+| Query language | implemented / tested / internally reviewed | Restricted `PUT`, `GET`, `DELETE`, `SCAN PREFIX` language; mutation-only atomic batches |
 | HTTP API | implemented / tested / internally reviewed | Loopback-only beta; one bearer credential |
 | Backup, restore, compact copy, rekey copy | implemented / tested / internally reviewed | Separate destination copies; no incremental backup implementation |
 | Volatile page manager and page codecs | implemented / tested / internally reviewed | Not the persistent engine backend |

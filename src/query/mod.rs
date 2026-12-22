@@ -5,7 +5,7 @@ mod parser;
 mod validator;
 
 pub use ast::QueryResult;
-pub use executor::execute;
+pub use executor::{execute, execute_batch};
 pub use parser::ParseError;
 
 use std::error::Error;

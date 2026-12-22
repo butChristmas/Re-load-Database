@@ -110,6 +110,45 @@ pub(super) fn parse(input: &str) -> Result<Statement, ParseError> {
     Ok(statement)
 }
 
+pub(super) fn parse_batch(input: &str) -> Result<Vec<Statement>, ParseError> {
+    let tokens = lex(input)?;
+    let semicolons: Vec<usize> = tokens
+        .iter()
+        .filter_map(|token| {
+            if matches!(&token.kind, TokenKind::Semicolon) {
+                Some(token.position)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if semicolons.is_empty() {
+        return if input.trim().is_empty() {
+            Err(ParseError::new(0, "expected a query statement"))
+        } else {
+            Ok(vec![parse(input)?])
+        };
+    }
+
+    let mut statements = Vec::new();
+    let mut start = 0usize;
+    for position in semicolons.iter().copied() {
+        let segment = &input[start..position];
+        if segment.trim().is_empty() {
+            return Err(ParseError::new(start, "empty query statement"));
+        }
+        statements.push(parse(segment)?);
+        start = position + 1;
+    }
+
+    if input[start..].trim().is_empty() {
+        return Ok(statements);
+    }
+    statements.push(parse(&input[start..])?);
+    Ok(statements)
+}
+
 fn take_string(
     tokens: &mut impl Iterator<Item = Token>,
     input: &str,
