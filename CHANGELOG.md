@@ -22,8 +22,11 @@ unreleased beta explicitly stated.
 
 ### Known limitations
 
-- No persistent accounts, roles, sessions or audit subsystem.
-- No end-user/API authorization integration.
+- Encrypted account/role and audit sidecars exist as foundations; complete
+  persistent account administration, MFA and externally authenticated/complete
+  service audit integration are not complete.
+- API sessions are volatile and lack complete persistence/revocation lifecycle.
+- No complete end-user/API authorization lifecycle.
 - No independent security review or production/sensitive-data approval.
 - No incremental backup.
 - No in-place compaction/rekey.

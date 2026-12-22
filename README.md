@@ -5,15 +5,19 @@
 > Open-beta software: local, synthetic-data evaluation only. Not approved for
 > public, production or sensitive-data use.
 
-**Project status: Beta.** Re-load • Database is an independent Rust database
-project. It currently provides an encrypted local key-value store with an append-only
-journal, authenticated transactions, crash-tail recovery, verified backups
-and restore, compacted-copy output, and an advisory file lock. Persistent
-user/access management, persistent audit logging, in-place compaction, and
-production recovery are not implemented; only in-memory account/role/session
-and audit-chain foundations exist. The beta HTTP API is loopback-only and uses one bearer token;
-optional encrypted account-sidecar sessions are available for role checks.
-it is intended only for a same-machine website backend, not direct browser
+**Project status: Open Beta in preparation.** Re-load • Database is an independent
+Rust database project for local, synthetic/disposable-data evaluation. It provides
+an encrypted local key-value store with an append-only journal, authenticated
+transactions, crash-tail recovery, verified backups and restore, compacted-copy
+output, and an advisory file lock.
+
+Encrypted account/role sidecars, volatile API sessions and audit-sidecar
+foundations are implemented, but complete persistent account administration,
+MFA, session lifecycle/revocation, complete service audit integration and
+independent security review are not complete. The beta HTTP API is loopback-only
+and uses one bearer token; optional encrypted account-sidecar sessions are
+available for role checks. It is intended only for a same-machine website backend,
+not direct browser
 access or public/proxied exposure. Loopback binding does not provide user
 authentication or protect a compromised host.
 Scoped internal security reviews have identified unresolved risks; no
@@ -130,9 +134,11 @@ path, integrity verification, compacted-copy output, and rekeyed-copy output.
 Maintenance operations are exposed as console commands and library API
 functions; they are not exposed as HTTP API routes.
 
-There are no user accounts or roles, no rate limiting, no audit log, no
-rollback protection against replacing the file with an older valid copy, and
-no production security approval. The API token authenticates one service
+There is no complete persistent account administration, MFA, persistent
+session lifecycle/revocation or complete service audit integration, no
+production rate-limiting model, no anti-rollback anchor against replacing the
+file with an older valid copy, and no production security approval. The API
+token authenticates one service
 credential; it does not provide end-user identity or authorization. File
 encryption alone does not make the beta suitable for sensitive or production
 data. Loopback binding does not replace website authentication or authorization,

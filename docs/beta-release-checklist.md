@@ -21,13 +21,29 @@ This checklist is a release-readiness aid, not a security approval.
 
 ## Required documentation
 
-- [ ] beta status and unsupported-use boundaries
-- [ ] threat model and security boundaries
-- [ ] operator runbook
-- [ ] API setup and limits
-- [ ] storage format status
-- [ ] V3 non-persistence disclosure
+- [x] beta status and unsupported-use boundaries
+- [x] threat model and security boundaries
+- [x] operator runbook
+- [x] API setup and limits
+- [x] storage format status
+- [x] V3 non-persistence disclosure
 - [ ] test/platform evidence
+
+## Release evidence
+
+Record an actual tagged release in `docs/release-evidence.md` before calling
+the release complete:
+
+- release tag and commit;
+- Windows/Linux CI run URLs;
+- OS, filesystem and toolchain;
+- synthetic-data CLI/API lifecycle result;
+- downloaded artifact names and sizes;
+- independently verified `SHA256SUMS`;
+- macOS status (not offered or separately verified);
+- license/ownership decision;
+- known limitations reviewed;
+- independent review and production approval status.
 
 ## External gates
 
