@@ -33,7 +33,7 @@ definition alone.
 |---|---|---:|---|
 
 - `SHA256SUMS` asset downloaded and independently verified: [ ] no [ ] yes
-- Unexpected extra/missing assets: 
+- Unexpected extra/missing assets:
 
 ## Review status
 
