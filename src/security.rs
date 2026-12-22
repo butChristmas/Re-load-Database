@@ -200,6 +200,10 @@ impl AccountStore {
         self.accounts.get(&id)
     }
 
+    pub fn account_id_by_name(&self, name: &str) -> Option<AccountId> {
+        self.names.get(name).copied()
+    }
+
     pub fn accounts(&self) -> impl Iterator<Item = &Account> {
         self.accounts.values()
     }
@@ -209,6 +213,15 @@ impl AccountStore {
             .get_mut(&id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?
             .set_active(active);
+        Ok(())
+    }
+
+    pub fn set_roles(&mut self, id: AccountId, roles: &[Role]) -> io::Result<()> {
+        let account = self
+            .accounts
+            .get_mut(&id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
+        account.roles = roles.iter().copied().collect();
         Ok(())
     }
 

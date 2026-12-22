@@ -220,9 +220,50 @@ fn run_security_command(args: &[String]) -> io::Result<()> {
         return Ok(());
     }
 
+    if args
+        .get(1..3)
+        .is_some_and(|values| values[0] == "account" && values[1] == "deactivate")
+        && args.len() == 5
+    {
+        let path = Path::new(&args[3]);
+        let name = &args[4];
+        let sidecar_password = prompt_password("Security sidecar passphrase: ")?;
+        let mut accounts =
+            re_load_database::security::AccountStore::load(path, sidecar_password.as_str())?;
+        let id = accounts
+            .account_id_by_name(name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
+        accounts.set_active(id, false)?;
+        accounts.save(path, sidecar_password.as_str())?;
+        println!("account deactivated");
+        return Ok(());
+    }
+
+    if args
+        .get(1..3)
+        .is_some_and(|values| values[0] == "account" && values[1] == "roles")
+        && args.len() >= 6
+    {
+        let path = Path::new(&args[3]);
+        let name = &args[4];
+        let roles: Result<Vec<_>, ()> = args[5..].iter().map(|role| role.parse()).collect();
+        let roles = roles
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "unknown security role"))?;
+        let sidecar_password = prompt_password("Security sidecar passphrase: ")?;
+        let mut accounts =
+            re_load_database::security::AccountStore::load(path, sidecar_password.as_str())?;
+        let id = accounts
+            .account_id_by_name(name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
+        accounts.set_roles(id, &roles)?;
+        accounts.save(path, sidecar_password.as_str())?;
+        println!("account roles updated");
+        return Ok(());
+    }
+
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: security init <sidecar> | security account add <sidecar> <name> <role> | security account list <sidecar> | security account mfa-enroll <sidecar> <name>",
+        "usage: security init <sidecar> | security account add <sidecar> <name> <role> | security account list <sidecar> | security account mfa-enroll <sidecar> <name> | security account deactivate <sidecar> <name> | security account roles <sidecar> <name> <role>...",
     ))
 }
 
@@ -460,6 +501,8 @@ fn print_help() {
            re-load-database security account add <sidecar> <name> <role>\n\
            re-load-database security account list <sidecar>\n\
            re-load-database security account mfa-enroll <sidecar> <name>\n\
+           re-load-database security account deactivate <sidecar> <name>\n\
+           re-load-database security account roles <sidecar> <name> <role>...\n\
            re-load-database --help\n\
            re-load-database --version\n\n\
          The beta HTTP API binds only to 127.0.0.1:8731. \
