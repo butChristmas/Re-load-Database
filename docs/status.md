@@ -28,7 +28,7 @@ component changes.
 | Persistent V3 | planned | Codec foundation exists only; persistent I/O, recovery and engine integration are not approved |
 | Accounts and roles | implemented foundation / encrypted sidecar / CLI / API login / TOTP MFA / tested | Role/action authorization, account credentials and TOTP MFA foundations exist; sidecar persistence and wrong-passphrase tests exist; optional API login/session authorization are integrated |
 | Sessions | implemented foundation / API / tested / volatile | Opaque session IDs, expiry, logout/revoke and API authorization exist; no persistence across service restarts |
-| Audit | implemented foundation / encrypted sidecar / tested | Hash-chain verification and encrypted sidecar persistence exist; no external authenticated key or service integration |
+| Audit | implemented foundation / encrypted sidecar / runtime login/logout events / tested | Hash-chain verification and encrypted sidecar persistence exist; optional service security runtime emits in-memory login/logout events, with no complete persistent externally authenticated audit subsystem |
 | Administration | planned / not implemented | No integrated account, role, policy or key administration |
 | Incremental backup | planned / not implemented | |
 | In-place compaction/rekey | planned / not implemented | Current copies create separate destinations |

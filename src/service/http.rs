@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, Semaphore};
 use zeroize::Zeroizing;
 
+use crate::audit::AuditLog;
 use crate::security::{AccountStore, Action, SessionId, SessionManager};
 use crate::Database;
 
@@ -67,6 +68,7 @@ struct AuthState {
 struct SecurityRuntime {
     accounts: Arc<Mutex<AccountStore>>,
     sessions: Arc<Mutex<SessionManager>>,
+    audit: Arc<Mutex<AuditLog>>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +124,7 @@ pub(crate) fn router_with_security(
         Some(SecurityRuntime {
             accounts: Arc::new(Mutex::new(accounts)),
             sessions: Arc::new(Mutex::new(SessionManager::new())),
+            audit: Arc::new(Mutex::new(AuditLog::new())),
         }),
     )
 }
@@ -178,7 +181,17 @@ async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>)
         let accounts = security.accounts.lock().await;
         match accounts.authenticate(&request.name, &request.password) {
             Ok(account) => account,
-            Err(_) => return api_error(StatusCode::UNAUTHORIZED, "unauthorized"),
+            Err(_) => {
+                let mut audit = security.audit.lock().await;
+                let _ = audit.append(
+                    Some(&request.name),
+                    None,
+                    "security.login",
+                    "account",
+                    "denied",
+                );
+                return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
+            }
         }
     };
     {
@@ -208,6 +221,14 @@ async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>)
         }
     };
     let encoded = STANDARD.encode(&session.0);
+    let mut audit = security.audit.lock().await;
+    let _ = audit.append(
+        Some(&request.name),
+        Some(&encoded),
+        "security.login",
+        "account",
+        "success",
+    );
     Json(LoginResponse { session: encoded }).into_response()
 }
 
@@ -232,6 +253,14 @@ async fn logout(State(state): State<AppState>, request: Request<Body>) -> Respon
         return unauthorized();
     }
     sessions.revoke(&session);
+    let mut audit = security.audit.lock().await;
+    let _ = audit.append(
+        None,
+        Some(supplied),
+        "security.logout",
+        "session",
+        "success",
+    );
     StatusCode::NO_CONTENT.into_response()
 }
 
