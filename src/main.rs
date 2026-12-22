@@ -109,6 +109,13 @@ async fn main() -> ExitCode {
                 }
             }
         }
+        "security" => match run_security_command(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("re-load-database: {error}");
+                ExitCode::FAILURE
+            }
+        },
         _ if args.len() != 1 => {
             print_help();
             ExitCode::from(2)
@@ -121,6 +128,82 @@ async fn main() -> ExitCode {
             }
         },
     }
+}
+
+fn run_security_command(args: &[String]) -> io::Result<()> {
+    if args.get(1).map(String::as_str) == Some("init") && args.len() == 3 {
+        let path = Path::new(&args[2]);
+        if path.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "security sidecar already exists",
+            ));
+        }
+        let password = prompt_password("Security sidecar passphrase: ")?;
+        let confirmation = prompt_password("Confirm security sidecar passphrase: ")?;
+        if password.as_str() != confirmation.as_str() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "security sidecar passphrase confirmation did not match",
+            ));
+        }
+        re_load_database::security::AccountStore::new().save(path, password.as_str())?;
+        println!("security sidecar initialized");
+        return Ok(());
+    }
+
+    if args
+        .get(1..3)
+        .is_some_and(|values| values[0] == "account" && values[1] == "add")
+        && args.len() == 6
+    {
+        let path = Path::new(&args[3]);
+        let name = &args[4];
+        let role: re_load_database::security::Role = args[5]
+            .parse()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "unknown security role"))?;
+        let sidecar_password = prompt_password("Security sidecar passphrase: ")?;
+        let mut accounts =
+            re_load_database::security::AccountStore::load(path, sidecar_password.as_str())?;
+        let account_password = prompt_password("New account passphrase: ")?;
+        let confirmation = prompt_password("Confirm account passphrase: ")?;
+        if account_password.as_str() != confirmation.as_str() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "account passphrase confirmation did not match",
+            ));
+        }
+        accounts.create(name, account_password.as_str(), &[role])?;
+        accounts.save(path, sidecar_password.as_str())?;
+        println!("account created");
+        return Ok(());
+    }
+
+    if args
+        .get(1..3)
+        .is_some_and(|values| values[0] == "account" && values[1] == "list")
+        && args.len() == 4
+    {
+        let path = Path::new(&args[3]);
+        let sidecar_password = prompt_password("Security sidecar passphrase: ")?;
+        let accounts =
+            re_load_database::security::AccountStore::load(path, sidecar_password.as_str())?;
+        let mut entries: Vec<_> = accounts
+            .accounts()
+            .map(|account| (account.name().to_owned(), account.roles()))
+            .collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        for (name, roles) in entries {
+            let roles: Vec<String> = roles.iter().map(ToString::to_string).collect();
+            println!("{}: {}", name, roles.join(","));
+        }
+        return Ok(());
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "usage: security init <sidecar> | security account add <sidecar> <name> <role> | security account list <sidecar>",
+    ))
 }
 
 async fn run_api(path: &Path) -> io::Result<()> {
@@ -139,6 +222,21 @@ async fn run_api(path: &Path) -> io::Result<()> {
     let token = re_load_database::service::ApiToken::new(api_token.as_bytes())?;
     let database = re_load_database::Database::open_encrypted(path, password.as_str())?;
     let address = api_address_from_environment()?;
+    if let Ok(sidecar) = std::env::var("RELOAD_DB_SECURITY_SIDECAR") {
+        let sidecar_password =
+            Zeroizing::new(std::env::var("RELOAD_DB_SECURITY_PASSWORD").map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "RELOAD_DB_SECURITY_PASSWORD must be set when RELOAD_DB_SECURITY_SIDECAR is set",
+                )
+            })?);
+        let accounts = re_load_database::security::AccountStore::load(
+            Path::new(&sidecar),
+            sidecar_password.as_str(),
+        )?;
+        return re_load_database::service::serve_with_security(database, token, address, accounts)
+            .await;
+    }
     re_load_database::service::serve(database, token, address).await
 }
 
@@ -338,6 +436,9 @@ fn print_help() {
            re-load-database compact <database-file> <destination>\n\
            re-load-database rekey <database-file> <destination>\n\
            re-load-database restore <backup-file> <destination>\n\
+           re-load-database security init <sidecar>\n\
+           re-load-database security account add <sidecar> <name> <role>\n\
+           re-load-database security account list <sidecar>\n\
            re-load-database --help\n\
            re-load-database --version\n\n\
          The beta HTTP API binds only to 127.0.0.1:8731. \

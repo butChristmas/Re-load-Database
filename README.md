@@ -12,6 +12,7 @@ and restore, compacted-copy output, and an advisory file lock. Persistent
 user/access management, persistent audit logging, in-place compaction, and
 production recovery are not implemented; only in-memory account/role/session
 and audit-chain foundations exist. The beta HTTP API is loopback-only and uses one bearer token;
+optional encrypted account-sidecar sessions are available for role checks.
 it is intended only for a same-machine website backend, not direct browser
 access or public/proxied exposure. Loopback binding does not provide user
 authentication or protect a compromised host.

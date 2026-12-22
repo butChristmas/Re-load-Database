@@ -23,6 +23,14 @@ authentication and authorization in its backend and never send the database
 token to a browser. Remote or production deployment requires a separate
 security design and independent review.
 
+When `RELOAD_DB_SECURITY_SIDECAR` and `RELOAD_DB_SECURITY_PASSWORD` are set,
+the service also exposes `POST /v1/security/login`. It authenticates against
+the encrypted account sidecar and returns an opaque Base64 session value.
+Call protected routes with `Authorization: Session <session>`. Session
+authorization uses the account roles; Bearer authentication remains available
+for the beta service credential. Session persistence across service restarts
+is not provided; sessions are volatile.
+
 ## Starting the service
 
 Create the encrypted database first by running the local console and entering

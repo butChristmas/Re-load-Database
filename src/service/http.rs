@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, Semaphore};
 use zeroize::Zeroizing;
 
+use crate::security::{AccountStore, Action, SessionId, SessionManager};
 use crate::Database;
 
 const MAX_TOKEN_LENGTH: usize = 4096;
@@ -52,12 +53,20 @@ impl ApiToken {
 #[derive(Clone)]
 struct AppState {
     database: Arc<Mutex<Database>>,
+    security: Option<SecurityRuntime>,
 }
 
 #[derive(Clone)]
 struct AuthState {
     token: ApiToken,
     in_flight: Arc<Semaphore>,
+    security: Option<SecurityRuntime>,
+}
+
+#[derive(Clone)]
+struct SecurityRuntime {
+    accounts: Arc<Mutex<AccountStore>>,
+    sessions: Arc<Mutex<SessionManager>>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +83,18 @@ struct ScanQuery {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRequest {
+    name: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct LoginResponse {
+    session: String,
+}
+
 #[derive(Serialize)]
 struct RecordResponse {
     key: String,
@@ -86,12 +107,33 @@ struct ErrorResponse {
 }
 
 pub(crate) fn router(database: Database, token: ApiToken) -> Router {
+    router_inner(database, token, None)
+}
+
+pub(crate) fn router_with_security(
+    database: Database,
+    token: ApiToken,
+    accounts: AccountStore,
+) -> Router {
+    router_inner(
+        database,
+        token,
+        Some(SecurityRuntime {
+            accounts: Arc::new(Mutex::new(accounts)),
+            sessions: Arc::new(Mutex::new(SessionManager::new())),
+        }),
+    )
+}
+
+fn router_inner(database: Database, token: ApiToken, security: Option<SecurityRuntime>) -> Router {
     let state = AppState {
         database: Arc::new(Mutex::new(database)),
+        security: security.clone(),
     };
     let auth_state = AuthState {
         token,
         in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
+        security,
     };
     let protected_routes = Router::new()
         .route(
@@ -120,9 +162,37 @@ pub(crate) fn router(database: Database, token: ApiToken) -> Router {
             "/health/ready",
             get(health_ready).fallback(method_not_allowed),
         )
+        .route("/v1/security/login", axum::routing::post(login))
         .fallback(not_found)
         .merge(protected_routes)
         .with_state(state)
+}
+
+async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>) -> Response {
+    let Some(security) = &state.security else {
+        return api_error(StatusCode::NOT_FOUND, "security_not_configured");
+    };
+    let account = {
+        let accounts = security.accounts.lock().await;
+        match accounts.authenticate(&request.name, &request.password) {
+            Ok(account) => account,
+            Err(_) => return api_error(StatusCode::UNAUTHORIZED, "unauthorized"),
+        }
+    };
+    let session = {
+        let mut sessions = security.sessions.lock().await;
+        match sessions.issue(account, std::time::Duration::from_secs(30 * 60)) {
+            Ok(session) => session,
+            Err(_) => {
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "database_operation_failed",
+                )
+            }
+        }
+    };
+    let encoded = STANDARD.encode(&session.0);
+    Json(LoginResponse { session: encoded }).into_response()
 }
 
 async fn health() -> &'static str {
@@ -153,12 +223,34 @@ async fn authorize_request(
         .headers()
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
     else {
         return unauthorized();
     };
 
-    if !constant_time_token_eq(state.token.0.as_slice(), supplied.as_bytes()) {
+    if let Some(bearer) = supplied.strip_prefix("Bearer ") {
+        if !constant_time_token_eq(state.token.0.as_slice(), bearer.as_bytes()) {
+            return unauthorized();
+        }
+    } else if let Some(session) = supplied.strip_prefix("Session ") {
+        let Some(security) = &state.security else {
+            return unauthorized();
+        };
+        let Ok(bytes) = STANDARD.decode(session) else {
+            return unauthorized();
+        };
+        let account = {
+            let mut sessions = security.sessions.lock().await;
+            sessions.account(&SessionId(bytes))
+        };
+        let Some(account) = account else {
+            return unauthorized();
+        };
+        let action = request_action(&request);
+        let accounts = security.accounts.lock().await;
+        if !accounts.authorize(account, action, b"") {
+            return api_error(StatusCode::FORBIDDEN, "forbidden");
+        }
+    } else {
         return unauthorized();
     }
 
@@ -168,6 +260,16 @@ async fn authorize_request(
     };
 
     next.run(request).await
+}
+
+fn request_action(request: &Request<Body>) -> Action {
+    match *request.method() {
+        axum::http::Method::GET if request.uri().path() == "/v1/records" => Action::Scan,
+        axum::http::Method::GET => Action::Read,
+        axum::http::Method::PUT => Action::Write,
+        axum::http::Method::DELETE => Action::Delete,
+        _ => Action::Administer,
+    }
 }
 
 pub(crate) fn constant_time_token_eq(expected: &[u8], supplied: &[u8]) -> bool {
@@ -334,16 +436,18 @@ mod tests {
     use std::future;
     use std::sync::Arc;
 
-    use axum::body::Body;
+    use axum::body::{to_bytes, Body};
     use axum::extract::Extension;
     use axum::http::{Request, StatusCode};
     use axum::middleware;
     use axum::routing::get;
     use axum::Router;
+    use serde_json::Value;
     use tokio::sync::{Notify, Semaphore};
     use tower::ServiceExt;
 
-    use super::{authorize_request, ApiToken, AuthState};
+    use super::{authorize_request, router_with_security, ApiToken, AuthState};
+    use crate::security::{AccountStore, Role};
 
     const API_TOKEN: &str = "test-only-token-with-at-least-32-bytes";
 
@@ -365,6 +469,7 @@ mod tests {
         let state = AuthState {
             token: ApiToken::new(API_TOKEN).unwrap(),
             in_flight: Arc::new(Semaphore::new(1)),
+            security: None,
         };
         let entered = Arc::new(Notify::new());
         let app = Router::new()
@@ -389,5 +494,60 @@ mod tests {
         let _ = first.await;
         let after_cancel = app.oneshot(authorized_request("/quick")).await.unwrap();
         assert_eq!(after_cancel.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn security_login_can_authorize_a_reader_session() {
+        let mut accounts = AccountStore::new();
+        accounts
+            .create("reader", "correct horse battery staple", &[Role::Reader])
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "re-load-security-api-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut database =
+            crate::Database::create_encrypted(&path, "correct horse battery staple").unwrap();
+        database.put(b"key", b"value").unwrap();
+        let app = router_with_security(database, ApiToken::new(API_TOKEN).unwrap(), accounts);
+
+        let login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"reader","password":"correct horse battery staple"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::OK);
+        let login_body = to_bytes(login.into_body(), 4096).await.unwrap();
+        let login: Value = serde_json::from_slice(&login_body).unwrap();
+        let session = login["session"].as_str().unwrap();
+
+        let authorized = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/records/key")
+                    .header("authorization", format!("Session {session}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(authorized.status(), StatusCode::OK);
+        drop(app);
+        let _ = std::fs::remove_file(path);
     }
 }
