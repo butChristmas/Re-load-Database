@@ -4,18 +4,18 @@ This checklist is a release-readiness aid, not a security approval.
 
 ## Required before publishing binaries
 
-- [ ] `cargo fmt --all -- --check`
-- [ ] `cargo test --workspace`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo doc --no-deps --all-features`
-- [ ] `cargo build --release`
+- [x] `cargo fmt --all -- --check`
+- [x] `cargo test --workspace`
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`
+- [x] `cargo doc --no-deps --all-features`
+- [x] `cargo build --release`
 - [ ] Windows and Unix smoke tests with synthetic data
-- [ ] CLI `--help` and `--version`
+- [x] CLI `--help` and `--version`
 - [ ] create/open/write/reopen/verify/backup/restore smoke test
-- [ ] loopback API smoke test
+- [x] loopback API smoke test
 - [ ] artifact checksums recorded
-- [ ] no secrets or synthetic credentials included
-- [ ] release notes and known limitations included
+- [x] no secrets or synthetic credentials included
+- [x] release notes and known limitations included
 
 ## Required documentation
 
