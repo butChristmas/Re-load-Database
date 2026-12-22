@@ -8,6 +8,7 @@ use crate::crypto::{
 };
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use totp_rfc::{Secret, Totp, ValidationWindow};
 
 const SALT_LEN: usize = 16;
 const ACCOUNT_ID_BYTES: usize = 8;
@@ -85,6 +86,8 @@ pub struct Account {
     credential: Credential,
     roles: HashSet<Role>,
     active: bool,
+    #[serde(default)]
+    mfa_secret: Option<Vec<u8>>,
 }
 
 impl Account {
@@ -108,6 +111,10 @@ impl Account {
 
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
+    }
+
+    pub fn mfa_enabled(&self) -> bool {
+        self.mfa_secret.is_some()
     }
 }
 
@@ -152,6 +159,7 @@ impl AccountStore {
             credential: Credential { salt, hash },
             roles: roles.iter().copied().collect(),
             active: true,
+            mfa_secret: None,
         };
         self.names.insert(name.to_owned(), id);
         self.accounts.insert(id, account);
@@ -201,6 +209,49 @@ impl AccountStore {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?
             .set_active(active);
         Ok(())
+    }
+
+    pub fn enroll_mfa(&mut self, id: AccountId) -> io::Result<String> {
+        let account = self
+            .accounts
+            .get_mut(&id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
+        let mut secret = vec![0u8; 20];
+        getrandom::fill(&mut secret).map_err(io::Error::other)?;
+        let provision = base32::RFC4648.encode(&secret);
+        account.mfa_secret = Some(secret);
+        Ok(provision)
+    }
+
+    pub fn mfa_required(&self, id: AccountId) -> bool {
+        self.accounts
+            .get(&id)
+            .is_some_and(|account| account.mfa_enabled())
+    }
+
+    pub fn verify_mfa(&self, id: AccountId, candidate: &str) -> io::Result<bool> {
+        let account = self
+            .accounts
+            .get(&id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
+        let Some(secret_bytes) = account.mfa_secret.as_deref() else {
+            return Ok(true);
+        };
+        let secret = Secret::new(secret_bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid MFA secret"))?;
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_secs();
+        let matched = Totp::default()
+            .verify_window(
+                &secret,
+                timestamp,
+                ValidationWindow::RFC_RECOMMENDED,
+                candidate,
+            )
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid MFA code"))?;
+        Ok(matched.is_some())
     }
 
     pub fn save(&self, path: impl AsRef<Path>, password: &str) -> io::Result<()> {
@@ -430,5 +481,28 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.account(id).unwrap().name(), "admin");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mfa_enrollment_and_verification_work() {
+        let mut accounts = AccountStore::new();
+        let id = accounts
+            .create("mfa-user", "correct horse battery staple", &[Role::Reader])
+            .unwrap();
+        let provision = accounts.enroll_mfa(id).unwrap();
+        assert_eq!(base32::RFC4648.decode(&provision).unwrap().len(), 20);
+        assert!(accounts.mfa_required(id));
+
+        let secret_bytes = accounts.account(id).unwrap().mfa_secret.as_deref().unwrap();
+        let secret = Secret::new(secret_bytes).unwrap();
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let code = Totp::default()
+            .generate(&secret, timestamp)
+            .unwrap()
+            .to_string();
+        assert!(accounts.verify_mfa(id, &code).unwrap());
     }
 }

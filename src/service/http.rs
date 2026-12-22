@@ -88,6 +88,7 @@ struct ScanQuery {
 struct LoginRequest {
     name: String,
     password: String,
+    mfa_code: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -180,6 +181,20 @@ async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>)
             Err(_) => return api_error(StatusCode::UNAUTHORIZED, "unauthorized"),
         }
     };
+    {
+        let accounts = security.accounts.lock().await;
+        if accounts.mfa_required(account) {
+            let Some(code) = request.mfa_code.as_deref() else {
+                return api_error(StatusCode::UNAUTHORIZED, "mfa_required");
+            };
+            match accounts.verify_mfa(account, code) {
+                Ok(true) => {}
+                Ok(false) | Err(_) => {
+                    return api_error(StatusCode::UNAUTHORIZED, "unauthorized");
+                }
+            }
+        }
+    }
     let session = {
         let mut sessions = security.sessions.lock().await;
         match sessions.issue(account, std::time::Duration::from_secs(30 * 60)) {
@@ -639,6 +654,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn security_login_requires_mfa_when_enrolled() {
+        let mut accounts = AccountStore::new();
+        let id = accounts
+            .create("mfa", "correct horse battery staple", &[Role::Reader])
+            .unwrap();
+        accounts.enroll_mfa(id).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "re-load-security-mfa-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let database =
+            crate::Database::create_encrypted(&path, "correct horse battery staple").unwrap();
+        let app = router_with_security(database, ApiToken::new(API_TOKEN).unwrap(), accounts);
+
+        let missing_mfa = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"mfa","password":"correct horse battery staple"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_mfa.status(), StatusCode::UNAUTHORIZED);
         let _ = std::fs::remove_file(path);
     }
 }
