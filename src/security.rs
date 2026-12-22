@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use crate::crypto::{
     decrypt, derive_key, encrypt, random_nonce, validate, DataKey, KEY_LEN, NONCE_LEN,
 };
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha1::Sha1;
 use subtle::ConstantTimeEq;
-use totp_rfc::{Secret, Totp, ValidationWindow};
 
 const SALT_LEN: usize = 16;
 const ACCOUNT_ID_BYTES: usize = 8;
@@ -218,7 +219,7 @@ impl AccountStore {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "account not found"))?;
         let mut secret = vec![0u8; 20];
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
-        let provision = base32::RFC4648.encode(&secret);
+        let provision = data_encoding::BASE32_NOPAD.encode(&secret);
         account.mfa_secret = Some(secret);
         Ok(provision)
     }
@@ -237,21 +238,25 @@ impl AccountStore {
         let Some(secret_bytes) = account.mfa_secret.as_deref() else {
             return Ok(true);
         };
-        let secret = Secret::new(secret_bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid MFA secret"))?;
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_secs();
-        let matched = Totp::default()
-            .verify_window(
-                &secret,
-                timestamp,
-                ValidationWindow::RFC_RECOMMENDED,
-                candidate,
-            )
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid MFA code"))?;
-        Ok(matched.is_some())
+        let counter = timestamp / 30;
+        for offset in [
+            counter,
+            counter.saturating_sub(1),
+            counter.saturating_add(1),
+        ] {
+            if let Some(code) = totp_sha1(secret_bytes, offset) {
+                if candidate.len() == code.len()
+                    && bool::from(candidate.as_bytes().ct_eq(code.as_bytes()))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub fn save(&self, path: impl AsRef<Path>, password: &str) -> io::Result<()> {
@@ -408,6 +413,21 @@ fn random_account_id() -> io::Result<AccountId> {
     Ok(AccountId(u64::from_le_bytes(bytes)))
 }
 
+fn totp_sha1(secret: &[u8], counter: u64) -> Option<String> {
+    let mut mac = Hmac::<Sha1>::new_from_slice(secret).ok()?;
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[digest.len() - 1] & 0x0f) as usize;
+    if offset > digest.len().saturating_sub(4) {
+        return None;
+    }
+    let binary = ((u32::from(digest[offset]) & 0x7f) << 24)
+        | (u32::from(digest[offset + 1]) << 16)
+        | (u32::from(digest[offset + 2]) << 8)
+        | u32::from(digest[offset + 3]);
+    Some(format!("{:06}", binary % 1_000_000))
+}
+
 fn invalid_data(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -490,19 +510,21 @@ mod tests {
             .create("mfa-user", "correct horse battery staple", &[Role::Reader])
             .unwrap();
         let provision = accounts.enroll_mfa(id).unwrap();
-        assert_eq!(base32::RFC4648.decode(&provision).unwrap().len(), 20);
+        assert_eq!(
+            data_encoding::BASE32_NOPAD
+                .decode(provision.as_bytes())
+                .unwrap()
+                .len(),
+            20
+        );
         assert!(accounts.mfa_required(id));
 
         let secret_bytes = accounts.account(id).unwrap().mfa_secret.as_deref().unwrap();
-        let secret = Secret::new(secret_bytes).unwrap();
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let code = Totp::default()
-            .generate(&secret, timestamp)
-            .unwrap()
-            .to_string();
+        let code = totp_sha1(secret_bytes, timestamp / 30).unwrap();
         assert!(accounts.verify_mfa(id, &code).unwrap());
     }
 }

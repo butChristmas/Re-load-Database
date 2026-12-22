@@ -17,17 +17,18 @@ path = "src/main.rs"
 argon2 = "0.6.0"
 axum = "0.8.4"
 base64 = "0.22.1"
-base32 = "1.0.0"
 blake2 = "0.11.0"
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+data-encoding = "2.11.1"
 fs4 = "1.1.1"
 getrandom = "0.4.4"
+hmac = "0.12.1"
 rpassword = "7.5.5"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
+sha1 = "0.10.6"
 subtle = "2.6.1"
 tokio = { version = "1.44.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync"] }
-totp-rfc = "0.1.2"
 zeroize = "1.9.2"
 
 [dev-dependencies]
