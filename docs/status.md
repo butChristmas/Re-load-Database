@@ -34,6 +34,16 @@ component changes.
 | In-place compaction/rekey | planned / not implemented | Current copies create separate destinations |
 | Independent security release | not achieved | No external independent review is claimed |
 
+## External gates are not implementation substitutes
+
+The following cannot be closed by repository tests or internal Agent review:
+
+- independent V3 design and implementation/security approval;
+- incremental backup/restore format review and implementation approval;
+- in-place replacement/compaction/rekey protocol approval;
+- platform/filesystem durability certification;
+- independent security review and production/sensitive-data approval.
+
 ## Persistent V3 gate
 
 Persistent V3 must remain inactive until all of the following have been
