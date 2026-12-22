@@ -1,0 +1,363 @@
+use std::io::{self, BufRead, Write};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::ExitCode;
+
+use zeroize::Zeroizing;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let Some(argument) = args.first() else {
+        print_help();
+        return ExitCode::SUCCESS;
+    };
+
+    match argument.as_str() {
+        "--help" | "-h" => {
+            if args.len() != 1 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            print_help();
+            ExitCode::SUCCESS
+        }
+        "--version" | "-V" => {
+            if args.len() != 1 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            print_version();
+            ExitCode::SUCCESS
+        }
+        "serve" => {
+            if args.len() != 2 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            let path = &args[1];
+            match run_api(Path::new(path)).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "backup" => {
+            if args.len() != 3 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            match run_backup(Path::new(&args[1]), Path::new(&args[2])) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "verify" => {
+            if args.len() != 2 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            match run_verify(Path::new(&args[1])) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "compact" => {
+            if args.len() != 3 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            match run_compact(Path::new(&args[1]), Path::new(&args[2])) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "rekey" => {
+            if args.len() != 3 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            match run_rekey(Path::new(&args[1]), Path::new(&args[2])) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "restore" => {
+            if args.len() != 3 {
+                print_help();
+                return ExitCode::from(2);
+            }
+            match run_restore(Path::new(&args[1]), Path::new(&args[2])) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("re-load-database: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ if args.len() != 1 => {
+            print_help();
+            ExitCode::from(2)
+        }
+        _ => match run_repl(Path::new(argument)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("re-load-database: {error}");
+                ExitCode::FAILURE
+            }
+        },
+    }
+}
+
+async fn run_api(path: &Path) -> io::Result<()> {
+    let password = Zeroizing::new(std::env::var("RELOAD_DB_PASSWORD").map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "RELOAD_DB_PASSWORD must be set to open the database",
+        )
+    })?);
+    let api_token = Zeroizing::new(std::env::var("RELOAD_DB_API_TOKEN").map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "RELOAD_DB_API_TOKEN must be set before starting the API",
+        )
+    })?);
+    let token = re_load_database::service::ApiToken::new(api_token.as_bytes())?;
+    let database = re_load_database::Database::open_encrypted(path, password.as_str())?;
+    let address = api_address_from_environment()?;
+    re_load_database::service::serve(database, token, address).await
+}
+
+fn api_address_from_environment() -> io::Result<SocketAddr> {
+    let address = match std::env::var("RELOAD_DB_BIND_ADDRESS") {
+        Ok(address) => address,
+        Err(std::env::VarError::NotPresent) => "127.0.0.1:8731".to_owned(),
+        Err(error) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("RELOAD_DB_BIND_ADDRESS cannot be read: {error}"),
+            ));
+        }
+    };
+    parse_api_address(&address)
+}
+
+fn parse_api_address(address: &str) -> io::Result<SocketAddr> {
+    let address = address.parse::<SocketAddr>().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "RELOAD_DB_BIND_ADDRESS must be an IP:port SocketAddr",
+        )
+    })?;
+    if !address.ip().is_loopback() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "RELOAD_DB_BIND_ADDRESS must use a loopback IP",
+        ));
+    }
+    Ok(address)
+}
+
+fn run_repl(path: &Path) -> io::Result<()> {
+    let mut database = open_interactive_database(path)?;
+    eprintln!(
+        "Beta: no comprehensive independent security approval; \
+         do not use with production data."
+    );
+    eprintln!("Enter :help for commands or :quit to exit.");
+
+    let stdin = io::stdin();
+    let mut lines = stdin.lock().lines();
+    loop {
+        eprint!("re-load> ");
+        io::stderr().flush()?;
+        let Some(line) = lines.next() else {
+            return Ok(());
+        };
+        let line = line?;
+        match line.trim() {
+            ":quit" | ":q" => return Ok(()),
+            ":help" => {
+                println!(
+                    "PUT \"key\" \"value\"; GET \"key\"; DELETE \"key\"; \
+                     SCAN PREFIX \"prefix\"; :quit"
+                );
+            }
+            "" => {}
+            query => match re_load_database::query::execute(&mut database, query) {
+                Ok(re_load_database::query::QueryResult::Applied) => println!("OK"),
+                Ok(re_load_database::query::QueryResult::Value(None)) => println!("NOT FOUND"),
+                Ok(re_load_database::query::QueryResult::Value(Some(value))) => {
+                    println!("{}", display_value(value));
+                }
+                Ok(re_load_database::query::QueryResult::Rows(rows)) => {
+                    println!("{} row(s)", rows.len());
+                    for (key, value) in rows {
+                        println!("{} -> {}", display_value(key), display_value(value));
+                    }
+                }
+                Err(error @ re_load_database::query::QueryError::Storage(_)) => {
+                    return Err(io::Error::other(error));
+                }
+                Err(error) => eprintln!("{error}"),
+            },
+        }
+    }
+}
+
+fn run_backup(database_path: &Path, destination: &Path) -> io::Result<()> {
+    let password = prompt_password("Database passphrase: ")?;
+    let mut database =
+        re_load_database::Database::open_encrypted(database_path, password.as_str())?;
+    database.backup_to(destination)?;
+    println!("backup created");
+    Ok(())
+}
+
+fn run_verify(database_path: &Path) -> io::Result<()> {
+    let password = prompt_password("Database passphrase: ")?;
+    let mut database =
+        re_load_database::Database::open_encrypted(database_path, password.as_str())?;
+    database.verify_integrity()?;
+    println!("integrity verified");
+    Ok(())
+}
+
+fn run_compact(database_path: &Path, destination: &Path) -> io::Result<()> {
+    let password = prompt_password("Database passphrase: ")?;
+    let mut database =
+        re_load_database::Database::open_encrypted(database_path, password.as_str())?;
+    database.compact_copy_to(destination)?;
+    println!("compacted copy created");
+    Ok(())
+}
+
+fn run_rekey(database_path: &Path, destination: &Path) -> io::Result<()> {
+    let password = prompt_password("Database passphrase: ")?;
+    let mut database =
+        re_load_database::Database::open_encrypted(database_path, password.as_str())?;
+    let new_password = prompt_password("New database passphrase: ")?;
+    let confirmation = prompt_password("Confirm new database passphrase: ")?;
+    if new_password.as_str() != confirmation.as_str() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "new passphrase confirmation did not match",
+        ));
+    }
+    database.rekeyed_copy_to(destination, new_password.as_str())?;
+    println!("rekeyed copy created");
+    Ok(())
+}
+
+fn run_restore(backup_path: &Path, destination: &Path) -> io::Result<()> {
+    let password = prompt_password("Backup passphrase: ")?;
+    re_load_database::Database::restore_encrypted_backup(
+        backup_path,
+        destination,
+        password.as_str(),
+    )?;
+    println!("backup restored");
+    Ok(())
+}
+
+fn prompt_password(prompt: &str) -> io::Result<Zeroizing<String>> {
+    rpassword::prompt_password(prompt)
+        .map(Zeroizing::new)
+        .map_err(io::Error::other)
+}
+
+fn open_interactive_database(path: &Path) -> io::Result<re_load_database::Database> {
+    if path.try_exists()? {
+        let password = Zeroizing::new(rpassword::prompt_password("Database passphrase: ")?);
+        re_load_database::Database::open_encrypted(path, password.as_str())
+    } else {
+        let password = Zeroizing::new(rpassword::prompt_password("New database passphrase: ")?);
+        let confirmation = Zeroizing::new(rpassword::prompt_password("Confirm passphrase: ")?);
+        if password.as_str() != confirmation.as_str() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "passphrase confirmation did not match",
+            ));
+        }
+        re_load_database::Database::create_encrypted(path, password.as_str())
+    }
+}
+
+fn display_value(value: Vec<u8>) -> String {
+    match String::from_utf8(value) {
+        Ok(text) => format!("{text:?}"),
+        Err(error) => {
+            let mut hex = String::with_capacity(2 + error.as_bytes().len() * 2);
+            hex.push_str("0x");
+            for byte in error.as_bytes() {
+                hex.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+                hex.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+            }
+            hex
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "Re-load • Database {} (Beta)\n\
+         Encrypted local key-value database.\n\
+         Use a strong passphrase; losing it means losing access to the data.\n\
+         No comprehensive independent security approval; not for production use.\n\n\
+         Usage:\n\
+           re-load-database <database-file>\n\
+           re-load-database serve <database-file>\n\
+           re-load-database backup <database-file> <destination>\n\
+           re-load-database verify <database-file>\n\
+           re-load-database compact <database-file> <destination>\n\
+           re-load-database rekey <database-file> <destination>\n\
+           re-load-database restore <backup-file> <destination>\n\
+           re-load-database --help\n\
+           re-load-database --version\n\n\
+         The beta HTTP API binds only to 127.0.0.1:8731. \
+         See docs/api/http-api.md for setup and limits.",
+        re_load_database::VERSION
+    );
+}
+
+fn print_version() {
+    println!("re-load-database {} (Beta)", re_load_database::VERSION);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_api_address;
+
+    #[test]
+    fn api_address_accepts_loopback() {
+        assert_eq!(
+            parse_api_address("127.0.0.1:9000").unwrap(),
+            "127.0.0.1:9000".parse().unwrap()
+        );
+        assert_eq!(
+            parse_api_address("[::1]:9000").unwrap(),
+            "[::1]:9000".parse().unwrap()
+        );
+    }
+
+    #[test]
+    fn api_address_rejects_non_loopback_and_malformed_values() {
+        assert!(parse_api_address("0.0.0.0:8731").is_err());
+        assert!(parse_api_address("127.0.0.1").is_err());
+        assert!(parse_api_address("not-an-address").is_err());
+    }
+}
