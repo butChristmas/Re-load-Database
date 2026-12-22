@@ -7,8 +7,10 @@ project remains in **Beta**. An encrypted local key-value journal and restricted
 `PUT`/`GET`/`DELETE`/`SCAN PREFIX` query parser are implemented. Atomic write
 batches, a read-only integrity check, and recovery of an incomplete final
 journal frame are supported.
-End-user authentication, role-based authorization, audit logging, and
-production-grade recovery are not implemented. A beta HTTP service is
+End-user authentication foundations, role-based authorization foundations,
+sidecar audit foundations and volatile API sessions exist. Complete account
+administration, MFA recovery lifecycle, persistent sessions and externally
+authenticated service audit integration remain incomplete. A beta HTTP service is
 implemented for same-machine use only; it binds to loopback and authenticates
 with one bearer token. Verified encrypted
 byte-for-byte backups, validation of restored files, integrity checks, and

@@ -12,9 +12,10 @@ transactions, crash-tail recovery, verified backups and restore, compacted-copy
 output, and an advisory file lock.
 
 Encrypted account/role sidecars, volatile API sessions and audit-sidecar
-foundations are implemented, but complete persistent account administration,
-MFA, session lifecycle/revocation, complete service audit integration and
-independent security review are not complete. The beta HTTP API is loopback-only
+foundations are implemented. CLI account role/active-state administration and
+TOTP enrollment/verification foundations exist. Complete persistent/API account
+administration, recovery factors, persistent session lifecycle, complete service
+audit integration and independent security review are not complete. The beta HTTP API is loopback-only
 and uses one bearer token; optional encrypted account-sidecar sessions are
 available for role checks. It is intended only for a same-machine website backend,
 not direct browser
@@ -134,10 +135,10 @@ path, integrity verification, compacted-copy output, and rekeyed-copy output.
 Maintenance operations are exposed as console commands and library API
 functions; they are not exposed as HTTP API routes.
 
-There is no complete persistent account administration, MFA, persistent
-session lifecycle/revocation or complete service audit integration, no
-production rate-limiting model, no anti-rollback anchor against replacing the
-file with an older valid copy, and no production security approval. The API
+There is no complete persistent/API account administration, MFA recovery-factor
+lifecycle, persistent session lifecycle or complete service audit integration,
+no production rate-limiting model, no anti-rollback anchor against replacing
+the file with an older valid copy, and no production security approval. The API
 token authenticates one service
 credential; it does not provide end-user identity or authorization. File
 encryption alone does not make the beta suitable for sensitive or production

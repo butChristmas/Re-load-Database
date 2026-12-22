@@ -29,7 +29,7 @@ component changes.
 | Accounts and roles | implemented foundation / encrypted sidecar / CLI / API login / TOTP MFA / tested | Role/action authorization, account credentials and TOTP MFA foundations exist; sidecar persistence and wrong-passphrase tests exist; optional API login/session authorization are integrated |
 | Sessions | implemented foundation / API / tested / volatile | Opaque session IDs, expiry, logout/revoke and API authorization exist; no persistence across service restarts |
 | Audit | implemented foundation / encrypted sidecar / runtime login/logout events / tested | Hash-chain verification and encrypted sidecar persistence exist; optional service security runtime emits in-memory login/logout events, with no complete persistent externally authenticated audit subsystem |
-| Administration | planned / not implemented | No integrated account, role, policy or key administration |
+| Administration | CLI foundation / not complete | CLI initializes sidecars, creates/lists accounts, enrolls MFA, changes roles and deactivates accounts; complete API/policy/key administration is not implemented |
 | Incremental backup | planned / not implemented | |
 | In-place compaction/rekey | planned / not implemented | Current copies create separate destinations |
 | Independent security release | not achieved | No external independent review is claimed |

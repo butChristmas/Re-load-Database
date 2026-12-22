@@ -55,10 +55,11 @@ approval or claim that sensitive or production data is protected adequately.
 
 ## Known gaps
 
-- no accounts, roles or granular authorization;
-- no revocable end-user sessions;
-- no audit subsystem;
-- no MFA;
+- account/role sidecars and coarse authorization foundations exist;
+- sessions are volatile and revocation/persistence lifecycle is incomplete;
+- audit sidecars/runtime login/logout foundations exist, but complete externally
+  authenticated service audit integration is not complete;
+- TOTP MFA foundations exist; recovery-factor lifecycle is incomplete;
 - no credential/identity rate limiting;
 - no TLS;
 - no anti-rollback anchor;

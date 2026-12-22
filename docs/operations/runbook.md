@@ -63,8 +63,10 @@ TLS and deployment model.
 
 ## Known operator boundaries
 
-- no accounts or roles;
-- no audit subsystem;
+- account/role sidecars and TOTP foundations exist, but complete account/API
+  administration and MFA recovery-factor lifecycle are not complete;
+- audit sidecar/runtime foundations exist, but complete externally authenticated
+  service audit integration is not complete;
 - no independent backup-key lifecycle;
 - no anti-rollback anchor;
 - no broad crash or cross-platform copy durability guarantee;

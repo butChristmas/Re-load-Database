@@ -16,9 +16,11 @@ Use only disposable, synthetic data for Beta testing. Scoped internal security
 reviews exist, but no comprehensive independent review has cleared the API or
 database for production or sensitive data.
 
-The API uses one bearer token for all database operations. It does not provide
-website-user identity, roles, per-user permissions, rate limiting, an audit
-log, TLS, or protection against a compromised host. Keep the website's
+The API uses one bearer token for all database operations. Optional account
+sidecar sessions provide a limited role-check foundation, but do not constitute
+a complete account, MFA recovery-factor, persistent-session or complete service
+audit subsystem. The API also lacks production rate limiting, TLS for remote
+deployment and protection against a compromised host. Keep the website's
 authentication and authorization in its backend and never send the database
 token to a browser. Remote or production deployment requires a separate
 security design and independent review.
@@ -76,13 +78,20 @@ process or host access.
 
 ## Authentication and payloads
 
-All `/v1/` routes require:
+All protected `/v1/` routes require either the beta bearer credential:
 
 ```http
 Authorization: Bearer <RELOAD_DB_API_TOKEN>
 ```
 
-Missing or invalid credentials return `401`. `/health`, `/health/live`, and
+or an optional account session:
+
+```http
+Authorization: Session <session>
+```
+
+The bearer credential bypasses account roles. Session authorization is not a
+complete persistent account/revocation model. Missing or invalid credentials return `401`. `/health`, `/health/live`, and
 `/health/ready` are unauthenticated and reveal no database content. `/health`
 and `/health/live` report process liveness; `/health/ready` reports whether the
 database is currently available for an operation.
@@ -149,9 +158,10 @@ limit, the request returns `413`; it does not return a partial result.
 
 ## Beta limitations
 
-The API uses one service credential for all protected routes. It has no
-end-user identity, roles, per-user permissions, rate limiting, audit log, or
-TLS. CORS absence does not make browser use safe or supported.
+The API has a beta service credential and optional account-session foundations.
+It has no complete persistent/API account administration, MFA recovery-factor
+lifecycle, persistent session lifecycle, complete externally authenticated
+service audit subsystem, production rate limiting or TLS. CORS absence does not make browser use safe or supported.
 Protected routes allow at most 16 authenticated requests in flight; excess
 requests fail fast with `503 service_busy`. This is a concurrency cap, not a
 request-rate limiter or a request timeout.
