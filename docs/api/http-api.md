@@ -31,6 +31,10 @@ authorization uses the account roles; Bearer authentication remains available
 for the beta service credential. Session persistence across service restarts
 is not provided; sessions are volatile.
 
+`POST /v1/security/logout` accepts the same `Authorization: Session <session>`
+header and revokes that session. Subsequent protected requests with the revoked
+session return `401`.
+
 ## Starting the service
 
 Create the encrypted database first by running the local console and entering

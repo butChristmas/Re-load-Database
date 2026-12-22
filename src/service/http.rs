@@ -163,6 +163,7 @@ fn router_inner(database: Database, token: ApiToken, security: Option<SecurityRu
             get(health_ready).fallback(method_not_allowed),
         )
         .route("/v1/security/login", axum::routing::post(login))
+        .route("/v1/security/logout", axum::routing::post(logout))
         .fallback(not_found)
         .merge(protected_routes)
         .with_state(state)
@@ -193,6 +194,30 @@ async fn login(State(state): State<AppState>, Json(request): Json<LoginRequest>)
     };
     let encoded = STANDARD.encode(&session.0);
     Json(LoginResponse { session: encoded }).into_response()
+}
+
+async fn logout(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let Some(security) = &state.security else {
+        return api_error(StatusCode::NOT_FOUND, "security_not_configured");
+    };
+    let Some(supplied) = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Session "))
+    else {
+        return unauthorized();
+    };
+    let Ok(bytes) = STANDARD.decode(supplied) else {
+        return unauthorized();
+    };
+    let session = SessionId(bytes);
+    let mut sessions = security.sessions.lock().await;
+    if sessions.account(&session).is_none() {
+        return unauthorized();
+    }
+    sessions.revoke(&session);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn health() -> &'static str {
@@ -548,6 +573,72 @@ mod tests {
             .unwrap();
         assert_eq!(authorized.status(), StatusCode::OK);
         drop(app);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn security_logout_revokes_the_session() {
+        let mut accounts = AccountStore::new();
+        accounts
+            .create("reader", "correct horse battery staple", &[Role::Reader])
+            .unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "re-load-security-logout-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut database =
+            crate::Database::create_encrypted(&path, "correct horse battery staple").unwrap();
+        database.put(b"key", b"value").unwrap();
+        let app = router_with_security(database, ApiToken::new(API_TOKEN).unwrap(), accounts);
+
+        let login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"name":"reader","password":"correct horse battery staple"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let login_body = to_bytes(login.into_body(), 4096).await.unwrap();
+        let login: Value = serde_json::from_slice(&login_body).unwrap();
+        let session = login["session"].as_str().unwrap().to_owned();
+
+        let logout = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/security/logout")
+                    .header("authorization", format!("Session {session}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+
+        let revoked = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/v1/records/key")
+                    .header("authorization", format!("Session {session}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
         let _ = std::fs::remove_file(path);
     }
 }

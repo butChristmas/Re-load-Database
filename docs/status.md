@@ -27,7 +27,7 @@ component changes.
 | Volatile page manager and page codecs | implemented / tested / internally reviewed | Not the persistent engine backend |
 | Persistent V3 | planned | Codec foundation exists only; persistent I/O, recovery and engine integration are not approved |
 | Accounts and roles | implemented foundation / encrypted sidecar / CLI / API login / tested | Role/action authorization and account credentials exist; sidecar persistence and wrong-passphrase tests exist; optional API login and session authorization are integrated |
-| Sessions | implemented foundation / API / tested / volatile | Opaque session IDs, expiry and API authorization exist; no persistence across service restarts |
+| Sessions | implemented foundation / API / tested / volatile | Opaque session IDs, expiry, logout/revoke and API authorization exist; no persistence across service restarts |
 | Audit | implemented foundation / encrypted sidecar / tested | Hash-chain verification and encrypted sidecar persistence exist; no external authenticated key or service integration |
 | Administration | planned / not implemented | No integrated account, role, policy or key administration |
 | Incremental backup | planned / not implemented | |
