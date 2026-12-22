@@ -1,9 +1,15 @@
 use std::io;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::crypto::{decrypt, encrypt, random_nonce, DataKey, NONCE_LEN};
 use blake2::{Blake2s256, Digest};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+const AUDIT_SIDECAR_MAGIC: &[u8; 8] = b"RLAUD\0\0\0";
+const AUDIT_SALT_LEN: usize = 16;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct AuditEvent {
     pub sequence: u64,
     pub timestamp_unix_ms: u64,
@@ -92,6 +98,66 @@ impl AuditLog {
         }
         Ok(())
     }
+
+    pub fn save(&self, path: impl AsRef<Path>, password: &str) -> io::Result<()> {
+        let plaintext = serde_json::to_vec(self.events())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let mut salt = [0u8; AUDIT_SALT_LEN];
+        getrandom::fill(&mut salt).map_err(io::Error::other)?;
+        let nonce = random_nonce()?;
+        let key = DataKey::derive(password, &salt)?;
+        let ciphertext = encrypt(&key, &nonce, AUDIT_SIDECAR_MAGIC, &plaintext)?;
+        let mut image = Vec::new();
+        image.extend_from_slice(AUDIT_SIDECAR_MAGIC);
+        image.extend_from_slice(&salt);
+        image.extend_from_slice(&nonce);
+        image.extend_from_slice(&ciphertext);
+        let path = path.as_ref();
+        let temporary = path.with_file_name(format!(
+            ".{}.tmp",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("audit")
+        ));
+        std::fs::write(&temporary, &image)?;
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn load(path: impl AsRef<Path>, password: &str) -> io::Result<Self> {
+        let header_len = 8 + AUDIT_SALT_LEN + NONCE_LEN;
+        let image = std::fs::read(path)?;
+        if image.len() < header_len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "audit sidecar is truncated",
+            ));
+        }
+        if &image[..8] != AUDIT_SIDECAR_MAGIC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid audit sidecar header",
+            ));
+        }
+        let salt = &image[8..8 + AUDIT_SALT_LEN];
+        let nonce_start = 8 + AUDIT_SALT_LEN;
+        let nonce = image[nonce_start..nonce_start + NONCE_LEN]
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid audit nonce"))?;
+        let key = DataKey::derive(password, salt)?;
+        let plaintext = decrypt(&key, nonce, AUDIT_SIDECAR_MAGIC, &image[header_len..])?;
+        let events: Vec<AuditEvent> = serde_json::from_slice(&plaintext)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let log = Self { events };
+        log.verify()?;
+        Ok(log)
+    }
 }
 
 fn event_hash(event: &AuditEvent) -> [u8; 32] {
@@ -150,5 +216,27 @@ mod tests {
 
         log.events[0].hash[0] ^= 1;
         assert!(log.verify().is_err());
+    }
+
+    #[test]
+    fn audit_sidecar_round_trips_and_verifies() {
+        let dir = std::env::temp_dir().join(format!("re-load-audit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("audit.bin");
+        let mut log = AuditLog::new();
+        log.append(
+            Some("account-1"),
+            None,
+            "account.create",
+            "account:account-1",
+            "success",
+        )
+        .unwrap();
+        log.save(&path, "correct horse battery staple").unwrap();
+        let loaded = AuditLog::load(&path, "correct horse battery staple").unwrap();
+        loaded.verify().unwrap();
+        assert_eq!(loaded.events(), log.events());
+        assert!(AuditLog::load(&path, "wrong horse battery staple").is_err());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

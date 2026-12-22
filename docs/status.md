@@ -26,9 +26,9 @@ component changes.
 | Backup, restore, compact copy, rekey copy | implemented / tested / internally reviewed | Separate destination copies; no incremental backup implementation |
 | Volatile page manager and page codecs | implemented / tested / internally reviewed | Not the persistent engine backend |
 | Persistent V3 | planned | Codec foundation exists only; persistent I/O, recovery and engine integration are not approved |
-| Accounts and roles | implemented foundation / tested / in-memory only | Role/action authorization and account credentials exist; no persistent accounts or service integration |
+| Accounts and roles | implemented foundation / encrypted sidecar / tested | Role/action authorization and account credentials exist; sidecar persistence and wrong-passphrase tests exist; no service integration |
 | Sessions | implemented foundation / tested / in-memory only | Opaque session IDs and expiry exist; no persistence or service integration |
-| Audit | implemented foundation / tested / in-memory only | Hash-chain verification exists; no persistence, authenticated external key, or service integration |
+| Audit | implemented foundation / encrypted sidecar / tested | Hash-chain verification and encrypted sidecar persistence exist; no external authenticated key or service integration |
 | Administration | planned / not implemented | No integrated account, role, policy or key administration |
 | Incremental backup | planned / not implemented | |
 | In-place compaction/rekey | planned / not implemented | Current copies create separate destinations |

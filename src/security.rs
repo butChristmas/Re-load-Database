@@ -1,15 +1,21 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::crypto::{derive_key, validate, KEY_LEN};
+use crate::crypto::{
+    decrypt, derive_key, encrypt, random_nonce, validate, DataKey, KEY_LEN, NONCE_LEN,
+};
+use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 const SALT_LEN: usize = 16;
 const ACCOUNT_ID_BYTES: usize = 8;
 const SESSION_ID_BYTES: usize = 32;
+const SECURITY_SIDECAR_MAGIC: &[u8; 8] = b"RLSEC\0\0\0";
+const SECURITY_SIDECAR_HEADER_LEN: usize = 8 + SALT_LEN + NONCE_LEN;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum Role {
     SystemAdministrator,
     SecurityAdministrator,
@@ -31,19 +37,19 @@ pub enum Action {
     Administer,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct AccountId(pub u64);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionId(pub Vec<u8>);
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Credential {
     salt: [u8; SALT_LEN],
     hash: [u8; KEY_LEN],
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Account {
     id: AccountId,
     name: String,
@@ -164,6 +170,71 @@ impl AccountStore {
         Ok(())
     }
 
+    pub fn save(&self, path: impl AsRef<Path>, password: &str) -> io::Result<()> {
+        let mut accounts: Vec<Account> = self.accounts.values().cloned().collect();
+        accounts.sort_by_key(|account| account.id.0);
+        let plaintext = serde_json::to_vec(&accounts)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let mut salt = [0u8; SALT_LEN];
+        getrandom::fill(&mut salt).map_err(io::Error::other)?;
+        let nonce = random_nonce()?;
+        let key = DataKey::derive(password, &salt)?;
+        let ciphertext = encrypt(&key, &nonce, SECURITY_SIDECAR_MAGIC, &plaintext)?;
+
+        let mut image = Vec::with_capacity(SECURITY_SIDECAR_HEADER_LEN + ciphertext.len());
+        image.extend_from_slice(SECURITY_SIDECAR_MAGIC);
+        image.extend_from_slice(&salt);
+        image.extend_from_slice(&nonce);
+        image.extend_from_slice(&ciphertext);
+
+        let path = path.as_ref();
+        let temporary = path.with_file_name(format!(
+            ".{}.tmp",
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("security")
+        ));
+        std::fs::write(&temporary, &image)?;
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        if let Err(error) = std::fs::rename(&temporary, path) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn load(path: impl AsRef<Path>, password: &str) -> io::Result<Self> {
+        let image = std::fs::read(path)?;
+        if image.len() < SECURITY_SIDECAR_HEADER_LEN {
+            return Err(invalid_data("security sidecar is truncated"));
+        }
+        if &image[..8] != SECURITY_SIDECAR_MAGIC {
+            return Err(invalid_data("invalid security sidecar header"));
+        }
+        let salt = &image[8..8 + SALT_LEN];
+        let nonce_start = 8 + SALT_LEN;
+        let nonce = image[nonce_start..nonce_start + NONCE_LEN]
+            .try_into()
+            .map_err(|_| invalid_data("invalid security sidecar nonce"))?;
+        let ciphertext = &image[SECURITY_SIDECAR_HEADER_LEN..];
+        let key = DataKey::derive(password, salt)?;
+        let plaintext = decrypt(&key, nonce, SECURITY_SIDECAR_MAGIC, ciphertext)?;
+        let accounts: Vec<Account> = serde_json::from_slice(&plaintext)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+        let mut store = AccountStore::new();
+        for account in accounts {
+            if store.names.contains_key(&account.name) || store.accounts.contains_key(&account.id) {
+                return Err(invalid_data("duplicate account in security sidecar"));
+            }
+            store.names.insert(account.name.clone(), account.id);
+            store.accounts.insert(account.id, account);
+        }
+        Ok(store)
+    }
+
     pub fn authorize(&self, id: AccountId, action: Action, key: &[u8]) -> bool {
         let Some(account) = self.accounts.get(&id) else {
             return false;
@@ -253,6 +324,10 @@ fn random_account_id() -> io::Result<AccountId> {
     Ok(AccountId(u64::from_le_bytes(bytes)))
 }
 
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +368,34 @@ mod tests {
         let mut sessions = SessionManager::new();
         let session = sessions.issue(id, Duration::ZERO).unwrap();
         assert_eq!(sessions.account(&session), None);
+    }
+
+    #[test]
+    fn security_sidecar_round_trips_encrypted_accounts() {
+        let dir = std::env::temp_dir().join(format!(
+            "re-load-security-{}-{}",
+            std::process::id(),
+            random_account_id().unwrap().0
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("accounts.security");
+        let mut accounts = AccountStore::new();
+        accounts
+            .create(
+                "admin",
+                "correct horse battery staple",
+                &[Role::SystemAdministrator],
+            )
+            .unwrap();
+        accounts
+            .save(&path, "correct horse battery staple")
+            .unwrap();
+
+        let loaded = AccountStore::load(&path, "correct horse battery staple").unwrap();
+        let id = loaded
+            .authenticate("admin", "correct horse battery staple")
+            .unwrap();
+        assert_eq!(loaded.account(id).unwrap().name(), "admin");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
