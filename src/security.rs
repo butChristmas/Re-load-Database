@@ -25,6 +25,35 @@ pub enum Role {
     BackupOperator,
 }
 
+impl std::fmt::Display for Role {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::SystemAdministrator => "system-administrator",
+            Self::SecurityAdministrator => "security-administrator",
+            Self::DatabaseAdministrator => "database-administrator",
+            Self::DataManager => "data-manager",
+            Self::Reader => "reader",
+            Self::BackupOperator => "backup-operator",
+        })
+    }
+}
+
+impl std::str::FromStr for Role {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "system-administrator" => Ok(Self::SystemAdministrator),
+            "security-administrator" => Ok(Self::SecurityAdministrator),
+            "database-administrator" => Ok(Self::DatabaseAdministrator),
+            "data-manager" => Ok(Self::DataManager),
+            "reader" => Ok(Self::Reader),
+            "backup-operator" => Ok(Self::BackupOperator),
+            _ => Err(()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Read,
@@ -160,6 +189,10 @@ impl AccountStore {
 
     pub fn account(&self, id: AccountId) -> Option<&Account> {
         self.accounts.get(&id)
+    }
+
+    pub fn accounts(&self) -> impl Iterator<Item = &Account> {
+        self.accounts.values()
     }
 
     pub fn set_active(&mut self, id: AccountId, active: bool) -> io::Result<()> {
