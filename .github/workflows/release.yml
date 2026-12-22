@@ -23,6 +23,9 @@ jobs:
             artifact: re-load-database-linux-x86_64
             binary: target/release/re-load-database
           - os: macos-15
+            artifact: re-load-database-macos-arm64
+            binary: target/release/re-load-database
+          - os: macos-15-intel
             artifact: re-load-database-macos-x86_64
             binary: target/release/re-load-database
     steps:
