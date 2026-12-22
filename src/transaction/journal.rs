@@ -189,7 +189,7 @@ impl Journal {
 
     pub(crate) fn backup_to(&mut self, destination: impl AsRef<Path>) -> io::Result<()> {
         if self.poisoned {
-            return Err(io::Error::other(
+            return Err(invalid_data(
                 "database write state is uncertain; close and reopen the database",
             ));
         }
@@ -240,7 +240,7 @@ impl Journal {
 
     fn verify_copy_source(&mut self) -> io::Result<()> {
         if self.poisoned {
-            return Err(io::Error::other(
+            return Err(invalid_data(
                 "database write state is uncertain; close and reopen the database",
             ));
         }
