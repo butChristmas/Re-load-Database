@@ -54,5 +54,6 @@ jobs:
       - name: Publish
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v2.4.1
         with:
+          prerelease: true
           files: |
             artifacts/**/*
