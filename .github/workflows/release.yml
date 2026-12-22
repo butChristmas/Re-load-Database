@@ -22,12 +22,6 @@ jobs:
           - os: ubuntu-24.04
             artifact: re-load-database-linux-x86_64
             binary: target/release/re-load-database
-          - os: macos-15
-            artifact: re-load-database-macos-arm64
-            binary: target/release/re-load-database
-          - os: macos-15-intel
-            artifact: re-load-database-macos-x86_64
-            binary: target/release/re-load-database
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy

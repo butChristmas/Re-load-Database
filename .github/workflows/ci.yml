@@ -21,7 +21,6 @@ jobs:
         os:
           - windows-2025
           - ubuntu-24.04
-          - macos-15
     env:
       RUSTUP_TOOLCHAIN: 1.100.1
       CARGO_TERM_COLOR: always

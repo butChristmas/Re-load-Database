@@ -10,6 +10,8 @@ This checklist is a release-readiness aid, not a security approval.
 - [x] `cargo doc --no-deps --all-features`
 - [x] `cargo build --release`
 - [ ] Windows and Unix smoke tests with synthetic data
+- [ ] macOS hosted Runner matrix verified; macOS artifacts are not published until
+  runner availability and platform architecture are verified
 - [x] CLI `--help` and `--version`
 - [ ] create/open/write/reopen/verify/backup/restore smoke test
 - [x] loopback API smoke test
